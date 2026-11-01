@@ -10,6 +10,10 @@
 struct {
   struct spinlock lock;
   struct proc proc[NPROC];
+
+  // R2: Priority-based ready queue
+  struct proc *ready_queue[NPROC];
+  int ready_count;
 } ptable;
 
 static struct proc *initproc;
@@ -19,6 +23,93 @@ extern void forkret(void);
 extern void trapret(void);
 
 static void wakeup1(void *chan);
+
+// R2: priority compare function
+// returns 1 if process a has higher priority
+// if two process have same priority, 
+// then return process that has higher pid value
+static int
+higher_priority(struct proc *a, struct proc *b)
+{
+  if (a->priority != b->priority)
+      return a->priority < b->priority;
+  
+  return a->pid > b->pid;
+}
+
+// R2: Priority-based ready queue functions
+// enqueue: insert new proc in priority order
+static void
+ready_enqueue(struct proc *p)
+{
+  int i;
+
+  if(!holding(&ptable.lock))
+    panic("enqueue ptable.lock");
+  if(p->state!=RUNNABLE)
+    panic("enqueue state");
+  if(ptable.ready_count >= NPROC)
+    panic("ready queue full");
+  // Prevent duplicate entries
+  for(i=0; i < ptable.ready_count; i++)
+    if(ptable.ready_queue[i] == p)
+      panic("duplicate ready");
+
+  // insert in priority order (insertion sort)
+  i = ptable.ready_count;
+
+  while(i > 0 && higher_priority(p, ptable.ready_queue[i-1])) {
+    ptable.ready_queue[i] = ptable.ready_queue[i-1];
+    i--;
+  }
+  ptable.ready_queue[i] = p;
+  ptable.ready_count++;
+}
+
+// dequeue: return first element of queue, delete it, 
+// and move other elements 1 front
+static struct proc*
+ready_dequeue(void)
+{
+  struct proc *p;
+  int i;
+
+  if(!holding(&ptable.lock))
+    panic("dequeue ptable.lock");
+  if (ptable.ready_count == 0)
+    return 0;
+  
+  p = ptable.ready_queue[0];
+
+  for(i = 1; i < ptable.ready_count; i++)
+    ptable.ready_queue[i-1] = ptable.ready_queue[i];
+  ptable.ready_count--;
+  ptable.ready_queue[ptable.ready_count] = 0;
+
+  return p;
+}
+
+// remove: remove selected proc, and reallocate others
+static int
+ready_remove(struct proc *p)
+{
+  int i, j;
+  if(!holding(&ptable.lock))
+    panic("remove ptable.lock");
+
+  for (i = 0; i < ptable.ready_count; i++) {
+    if(ptable.ready_queue[i] == p) {
+      for (j = i + 1; j < ptable.ready_count; j++)
+        ptable.ready_queue[j-1] = ptable.ready_queue[j];
+      
+      ptable.ready_count--;
+      ptable.ready_queue[ptable.ready_count] = 0;
+
+      return 1;
+    }
+  }
+  return 0;
+}
 
 void
 pinit(void)
