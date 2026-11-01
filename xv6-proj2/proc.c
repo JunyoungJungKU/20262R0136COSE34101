@@ -242,6 +242,8 @@ userinit(void)
   acquire(&ptable.lock);
 
   p->state = RUNNABLE;
+  // R2: Enqueue initial process
+  ready_enqueue(p);
 
   release(&ptable.lock);
 }
@@ -315,6 +317,8 @@ fork(void)
   acquire(&ptable.lock);
 
   np->state = RUNNABLE;
+  // R2: Enqueue newly created child process
+  ready_enqueue(np);
 
   release(&ptable.lock);
 
@@ -430,8 +434,30 @@ scheduler(void)
     // Enable interrupts on this processor.
     sti();
 
-    // Loop over process table looking for process to run.
+    // Select the highest-priority process from ready queue.
     acquire(&ptable.lock);
+
+    // R2: Select hightest-priority process
+    p = ready_dequeue();
+
+    if(p != 0) {
+      // Switch to chosen process.  It is the process's job
+      // to release ptable.lock and then reacquire it
+      // before jumping back to us.
+      c->proc = p;
+      switchuvm(p);
+      p->state = RUNNING;
+
+      swtch(&(c->scheduler), p->context);
+      switchkvm();
+
+      // Process is done running for now.
+      // It should have changed its p->state before coming back.
+      c->proc = 0;
+    }
+    release(&ptable.lock);
+
+    /**
     for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
       if(p->state != RUNNABLE)
         continue;
@@ -451,6 +477,7 @@ scheduler(void)
       c->proc = 0;
     }
     release(&ptable.lock);
+    **/
 
   }
 }
@@ -487,6 +514,8 @@ yield(void)
 {
   acquire(&ptable.lock);  //DOC: yieldlock
   myproc()->state = RUNNABLE;
+  // R2: Re-insert current process into ready queue
+  ready_enqueue(myproc());
   sched();
   release(&ptable.lock);
 }
@@ -559,9 +588,13 @@ wakeup1(void *chan)
 {
   struct proc *p;
 
-  for(p = ptable.proc; p < &ptable.proc[NPROC]; p++)
-    if(p->state == SLEEPING && p->chan == chan)
+  for(p = ptable.proc; p < &ptable.proc[NPROC]; p++) {
+    if(p->state == SLEEPING && p->chan == chan) {
       p->state = RUNNABLE;
+      // R2: Enqueue awakened process
+      ready_enqueue(p);
+    }
+  }
 }
 
 // Wake up all processes sleeping on chan.
@@ -586,8 +619,11 @@ kill(int pid)
     if(p->pid == pid){
       p->killed = 1;
       // Wake process from sleep if necessary.
-      if(p->state == SLEEPING)
+      if(p->state == SLEEPING) {
         p->state = RUNNABLE;
+        // R2: enqueue sleeping process
+        ready_enqueue(p);
+      }
       release(&ptable.lock);
       return 0;
     }
@@ -643,7 +679,16 @@ setnice(int pid, int nice)
   acquire(&ptable.lock);
   for( p = ptable.proc; p < &ptable.proc[NPROC]; p++){
     if(p->pid==pid){
+      // R2: Remove runnable process from ready queue
+      if(p->state == RUNNABLE){
+        if(!ready_remove(p))
+          panic("setnice ready queue");
+      }
       p->priority = nice;
+      // R2: Re-insert with updated priority
+      if(p->state == RUNNABLE){
+        ready_enqueue(p);
+      }
       release(&ptable.lock);
       return 0;
     }
