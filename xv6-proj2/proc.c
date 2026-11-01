@@ -111,6 +111,24 @@ ready_remove(struct proc *p)
   return 0;
 }
 
+// R3: find the hightest priority process in RUNNABLE & RUNNING processes
+static struct proc*
+highest_process_locked(struct proc *current)
+{
+  if(!holding(&ptable.lock))
+    panic("highest process lock");
+
+  struct proc *best = current;
+
+  if(ptable.ready_count > 0){
+    struct proc *ready = ptable.ready_queue[0];
+
+    if(best == 0 || higher_priority(ready, best))
+    best = ready;
+  }
+  return best;
+}
+
 void
 pinit(void)
 {
@@ -276,7 +294,9 @@ int
 fork(void)
 {
   int i, pid;
+  int need_preempt = 0;
   struct proc *np;
+  struct proc *old_best, *new_best;
   struct proc *curproc = myproc();
 
   // Allocate process.
@@ -316,11 +336,22 @@ fork(void)
 
   acquire(&ptable.lock);
 
+  // R3: Check current hightest-priority proc.
+  old_best = highest_process_locked(curproc);
+
   np->state = RUNNABLE;
   // R2: Enqueue newly created child process
   ready_enqueue(np);
 
+  // R3: check if the highest-priority proc changed.
+  new_best = highest_process_locked(curproc);
+  if (old_best != new_best && new_best != curproc)
+    need_preempt = 1;
+
   release(&ptable.lock);
+
+  // Preempt, only when neccesary
+  if(need_preempt) yield();
 
   return pid;
 }
@@ -676,9 +707,16 @@ setnice(int pid, int nice)
     return -1;
 
   struct proc *p;
+  struct proc *curproc = myproc();
+  struct proc *old_best, *new_best;
+  int need_preempt = 0;
+
   acquire(&ptable.lock);
   for( p = ptable.proc; p < &ptable.proc[NPROC]; p++){
     if(p->pid==pid){
+      // R3: saving highest-priority proc before change
+      old_best = highest_process_locked(curproc);
+      
       // R2: Remove runnable process from ready queue
       if(p->state == RUNNABLE){
         if(!ready_remove(p))
@@ -689,7 +727,16 @@ setnice(int pid, int nice)
       if(p->state == RUNNABLE){
         ready_enqueue(p);
       }
+      // R3: saving highest-priority proc after change
+      new_best = highest_process_locked(curproc);
+      if (old_best != new_best && new_best != curproc)
+        need_preempt = 1;
+
       release(&ptable.lock);
+
+      // invoke scheduler only if necessary
+      if(need_preempt) yield();
+
       return 0;
     }
   }
