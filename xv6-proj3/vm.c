@@ -393,10 +393,35 @@ void
 page_fault(void)
 {
   uint va = rcr2();
-  if(va < 0) {
+  pte_t *pte;
+  pde_t *pgdir;
+  uint pa, count;
+  char *mem;
+
+  if(va >= KERNBASE)
     panic("Invalid access");
-    return;
+
+  pgdir = myproc()->pgdir;
+  if((pte = walkpgdir(pgdir, (void*)va, 0)) == 0)
+    panic("page_fault: page should exist");
+  if(!(*pte & PTE_P))
+    panic("page_fault: page not present");
+  pa = PTE_ADDR(*pte);
+  count = get_refcount(pa);
+
+  if(count == 1)
+    *pte |= PTE_W;
+  else if(count > 1) {
+    if((mem = kalloc()) == 0)
+      panic("page_fault: out of memory");
+    memmove(mem, (char*)P2V(pa), PGSIZE);
+    *pte = V2P(mem) | PTE_FLAGS(*pte) | PTE_W;
+    dec_refcount(pa);
   }
+  else
+    panic("page_fault: there must be at least 1 refcount");
+
+  lcr3(V2P(pgdir));
   
   return;
 }
