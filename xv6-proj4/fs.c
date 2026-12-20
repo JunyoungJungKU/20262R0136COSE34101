@@ -464,18 +464,19 @@ itrunc(struct inode *ip)
     bp = bread(ip->dev, ip->addrs[NDIRECT+1]);
     a = (uint*)bp->data;
     for(i = 0; i < NINDIRECT; i++){
-      if(a[i]){
-        bp2 = bread(ip->dev, a[i]);
-        b = (uint*)bp2->data;
-        // Free all data blocks referenced by the indirect block.
-        for(j = 0; j < NINDIRECT; j++){
-          if(b[j])
-            bfree(ip->dev, b[j]);
+      // code re-factoring
+      if (a[i] == 0)
+        continue;
+      bp2 = bread(ip->dev, a[i]);
+      b = (uint*)bp2->data;
+      // Free all data blocks referenced by the indirect block.
+      for(j = 0; j < NINDIRECT; j++){
+        if(b[j])
+          bfree(ip->dev, b[j]);
         }
         brelse(bp2);
         // Free the indirect block itself.
         bfree(ip->dev, a[i]);
-      }
     }
     brelse(bp);
     // Free the doubly-indirect block and clear its inode pointer.
