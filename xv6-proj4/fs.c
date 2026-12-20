@@ -375,6 +375,7 @@ bmap(struct inode *ip, uint bn)
   uint addr, *a;
   struct buf *bp;
 
+  // I. direct block address
   if(bn < NDIRECT){
     if((addr = ip->addrs[bn]) == 0)
       ip->addrs[bn] = addr = balloc(ip->dev);
@@ -382,6 +383,7 @@ bmap(struct inode *ip, uint bn)
   }
   bn -= NDIRECT;
 
+  // II. indirect block address
   if(bn < NINDIRECT){
     // Load indirect block, allocating if necessary.
     if((addr = ip->addrs[NDIRECT]) == 0)
@@ -397,6 +399,7 @@ bmap(struct inode *ip, uint bn)
   }
   bn -= NINDIRECT;
 
+  // III. doubly-indirect block address
   if(bn < NDOUBLEINDIRECT){
     uint i = bn / NINDIRECT;    // the indirect block index
     uint j = bn % NINDIRECT;    // the data block index
@@ -435,6 +438,7 @@ itrunc(struct inode *ip)
   struct buf *bp, *bp2;
   uint *a, *b;
 
+  // I. direct block deallocation
   for(i = 0; i < NDIRECT; i++){
     if(ip->addrs[i]){
       bfree(ip->dev, ip->addrs[i]);
@@ -442,6 +446,7 @@ itrunc(struct inode *ip)
     }
   }
 
+  // II. indirect block deallocation
   if(ip->addrs[NDIRECT]){
     bp = bread(ip->dev, ip->addrs[NDIRECT]);
     a = (uint*)bp->data;
@@ -454,6 +459,7 @@ itrunc(struct inode *ip)
     ip->addrs[NDIRECT] = 0;
   }
 
+  // III. doubly-indirect block deallocation
   if(ip->addrs[NDIRECT+1]){
     bp = bread(ip->dev, ip->addrs[NDIRECT+1]);
     a = (uint*)bp->data;
@@ -461,15 +467,18 @@ itrunc(struct inode *ip)
       if(a[i]){
         bp2 = bread(ip->dev, a[i]);
         b = (uint*)bp2->data;
+        // Free all data blocks referenced by the indirect block.
         for(j = 0; j < NINDIRECT; j++){
           if(b[j])
             bfree(ip->dev, b[j]);
         }
         brelse(bp2);
+        // Free the indirect block itself.
         bfree(ip->dev, a[i]);
       }
     }
     brelse(bp);
+    // Free the doubly-indirect block and clear its inode pointer.
     bfree(ip->dev, ip->addrs[NDIRECT+1]);
     ip->addrs[NDIRECT+1] = 0;
   }
